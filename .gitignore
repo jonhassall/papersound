@@ -1,0 +1,9 @@
+node_modules/
+.env
+*.png
+*.wav
+*.mp3
+*.ogg
+*.flac
+*.aac
+*.m4a

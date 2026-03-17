@@ -1,0 +1,71 @@
+# nginx reverse-proxy configuration for PaperSound
+#
+# This config proxies a domain to the Node.js/Express server running locally.
+# Place this file at /etc/nginx/sites-available/papersound
+# then symlink: ln -s /etc/nginx/sites-available/papersound /etc/nginx/sites-enabled/
+# and reload:   nginx -t && systemctl reload nginx
+#
+# For HTTPS, obtain a certificate first (e.g. certbot --nginx -d yourdomain.com)
+# and then swap the HTTP block below for the HTTPS block further down.
+
+# ── HTTP (redirect to HTTPS in production) ────────────────────────────────────
+server {
+    listen 80;
+    listen [::]:80;
+    server_name yourdomain.com;   # ← change to your domain or server IP
+
+    # Redirect all HTTP traffic to HTTPS (comment out if not using TLS)
+    return 301 https://$host$request_uri;
+}
+
+# ── HTTPS ─────────────────────────────────────────────────────────────────────
+# Uncomment this block after obtaining a TLS certificate.
+#
+# server {
+#     listen 443 ssl http2;
+#     listen [::]:443 ssl http2;
+#     server_name yourdomain.com;
+#
+#     ssl_certificate     /etc/letsencrypt/live/yourdomain.com/fullchain.pem;
+#     ssl_certificate_key /etc/letsencrypt/live/yourdomain.com/privkey.pem;
+#     include             /etc/letsencrypt/options-ssl-nginx.conf;
+#     ssl_dhparam         /etc/letsencrypt/ssl-dhparams.pem;
+#
+#     # ... paste the location block below here ...
+# }
+
+# ── Plain HTTP (no TLS, local/dev use) ───────────────────────────────────────
+# Replace the redirect block above with this when not using HTTPS:
+#
+# server {
+#     listen 80;
+#     listen [::]:80;
+#     server_name yourdomain.com;
+#     ... paste the location block below here ...
+# }
+
+    # ── Proxy to Express ──────────────────────────────────────────────────────
+    location / {
+        proxy_pass         http://127.0.0.1:3000;  # ← match PORT in .env
+        proxy_http_version 1.1;
+
+        # Required for WebSocket upgrades (not currently used, but good practice)
+        proxy_set_header   Upgrade    $http_upgrade;
+        proxy_set_header   Connection 'upgrade';
+
+        # Forward real client info to Express
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+
+        proxy_cache_bypass $http_upgrade;
+
+        # Allow large audio file uploads (matches multer 200 MB limit in server.js)
+        client_max_body_size 200M;
+
+        # Increase timeouts for slow ffmpeg encoding of large files
+        proxy_read_timeout   300s;
+        proxy_send_timeout   300s;
+        proxy_connect_timeout 60s;
+    }

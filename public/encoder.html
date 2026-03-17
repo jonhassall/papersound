@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PaperSound — Encoder</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, sans-serif;
+    background: #111;
+    color: #eee;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 2rem 1rem;
+    gap: 1.5rem;
+  }
+  h1 { font-size: 1.6rem; letter-spacing: 0.1em; color: #fff; }
+  h1 span { color: #6cf; }
+  .subtitle { color: #888; font-size: 0.9rem; text-align: center; }
+
+  /* Drop zone */
+  #dropzone {
+    width: 100%; max-width: 640px;
+    border: 2px dashed #444;
+    border-radius: 12px;
+    padding: 2.5rem 2rem;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+  }
+  #dropzone.drag-over { border-color: #6cf; background: #1a2a35; }
+  #dropzone p { color: #999; margin-bottom: 0.8rem; }
+  #dropzone .hint { font-size: 0.8rem; color: #555; }
+  #fileInput { display: none; }
+  .btn {
+    display: inline-block;
+    padding: 0.5rem 1.2rem;
+    background: #6cf;
+    color: #000;
+    border-radius: 6px;
+    font-weight: 600;
+    cursor: pointer;
+    font-size: 0.9rem;
+    border: none;
+    transition: background 0.15s;
+  }
+  .btn:hover { background: #4af; }
+  .btn:disabled { background: #444; color: #888; cursor: not-allowed; }
+
+  /* Options */
+  #options {
+    display: none;
+    flex-direction: column;
+    gap: 0.8rem;
+    width: 100%; max-width: 640px;
+    background: #1a1a1a;
+    border-radius: 10px;
+    padding: 1.2rem 1.4rem;
+  }
+  #options.visible { display: flex; }
+  .opt-row { display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; }
+  .opt-row label { color: #aaa; font-size: 0.85rem; min-width: 100px; }
+  .opt-row input[type=range] { flex: 1; min-width: 120px; accent-color: #6cf; }
+  .opt-row .val { color: #6cf; font-size: 0.85rem; min-width: 60px; }
+  .opt-row select { background: #222; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 0.2rem 0.4rem; }
+
+  /* Mode toggle */
+  .mode-row { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
+  .mode-row span { color: #aaa; font-size: 0.85rem; }
+  .toggle-btn {
+    padding: 0.3rem 0.8rem;
+    border: 1px solid #444;
+    border-radius: 5px;
+    background: #222;
+    color: #aaa;
+    cursor: pointer;
+    font-size: 0.8rem;
+    transition: all 0.15s;
+  }
+  .toggle-btn.active { border-color: #6cf; color: #6cf; background: #1a2a35; }
+
+  /* Status / progress */
+  #status {
+    font-size: 0.9rem;
+    color: #aaa;
+    text-align: center;
+    max-width: 640px;
+    min-height: 1.2rem;
+  }
+  #progressWrap { width: 100%; max-width: 640px; display: none; }
+  #progressWrap.visible { display: block; }
+  progress { width: 100%; height: 6px; accent-color: #6cf; border-radius: 3px; }
+
+  /* Preview */
+  #previewWrap {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 1rem;
+    width: 100%;
+  }
+  #previewWrap.visible { display: flex; }
+  #previewCanvas {
+    max-width: 100%;
+    border-radius: 6px;
+    border: 1px solid #333;
+    image-rendering: pixelated;
+  }
+  .meta { font-size: 0.8rem; color: #666; text-align: center; }
+  .action-row { display: flex; gap: 0.8rem; flex-wrap: wrap; justify-content: center; }
+
+  /* Print hint */
+  .print-hint {
+    max-width: 640px;
+    background: #1a2a1a;
+    border: 1px solid #2a4a2a;
+    border-radius: 8px;
+    padding: 0.8rem 1.2rem;
+    font-size: 0.8rem;
+    color: #8a8;
+    display: none;
+  }
+  .print-hint.visible { display: block; }
+  .print-hint strong { color: #acea;  }
+
+  @media print {
+    body { background: white; color: black; padding: 0; }
+    #dropzone, #options, #status, #progressWrap, .action-row, .print-hint, h1, .subtitle { display: none !important; }
+    #previewCanvas { max-width: 100%; border: none; }
+  }
+</style>
+</head>
+<body>
+
+<h1>Paper<span>Sound</span> <small style="font-size:0.5em;color:#555;">encoder</small></h1>
+<p class="subtitle">Convert an audio file into a printable spectrogram strip</p>
+
+<!-- Drop zone -->
+<div id="dropzone">
+  <p>Drop an audio file here</p>
+  <label class="btn" for="fileInput">Choose file</label>
+  <input type="file" id="fileInput" accept="audio/*,.wav,.mp3,.ogg,.flac,.aac,.m4a,.opus">
+  <p class="hint" style="margin-top:0.8rem">WAV · MP3 · OGG · FLAC · AAC · M4A
+    <br>Long files create a wide strip — trim audio beforehand if needed</p>
+</div>
+
+<!-- Options panel -->
+<div id="options">
+  <div class="mode-row">
+    <span>Encode via:</span>
+    <button class="toggle-btn active" id="modeBrowser" title="Uses Web Audio API — no upload needed">Browser (client-side)</button>
+    <button class="toggle-btn" id="modeServer" title="Upload to /api/encode — requires server + ffmpeg">Server (ffmpeg)</button>
+  </div>
+  <div class="opt-row">
+    <label>Max frequency</label>
+    <input type="range" id="fmax" min="2000" max="16000" step="500" value="16000">
+    <span class="val" id="fmaxVal">16000 Hz</span>
+  </div>
+  <div class="opt-row">
+    <label>FFT size</label>
+    <select id="fftSize">
+      <option value="1024">1024 (faster)</option>
+      <option value="2048" selected>2048 (default)</option>
+      <option value="4096">4096 (finer freq)</option>
+    </select>
+  </div>
+  <div class="opt-row">
+    <label>Hop size</label>
+    <select id="hopSize">
+      <option value="256">256 (more detail)</option>
+      <option value="512" selected>512 (default)</option>
+      <option value="1024">1024 (smaller file)</option>
+    </select>
+  </div>
+  <div class="opt-row">
+    <label>Column scale</label>
+    <select id="pxPerCol">
+      <option value="1">1&times; (compact)</option>
+      <option value="2">2&times;</option>
+      <option value="4" selected>4&times; (default, print-ready)</option>
+      <option value="8">8&times; (extra large)</option>
+    </select>
+  </div>
+  <button class="btn" id="encodeBtn">Generate strip</button>
+</div>
+
+<!-- Status / progress -->
+<div id="status"></div>
+<div id="progressWrap"><progress id="progress" value="0" max="100"></progress></div>
+
+<!-- Preview & download -->
+<div id="previewWrap">
+  <canvas id="previewCanvas"></canvas>
+  <div class="meta" id="meta"></div>
+  <div class="action-row">
+    <button class="btn" id="downloadBtn">⬇ Download PNG</button>
+    <button class="btn" id="resetBtn" style="background:#333; color:#eee;">↩ Encode another</button>
+  </div>
+</div>
+
+<div class="print-hint" id="printHint">
+  <strong>Printing tips:</strong> Print at 100% scale (no "fit to page"). Choose the highest DPI
+  your printer supports. A4/Letter at 300 dpi gives ~37 seconds per strip.
+  The strip is designed for landscape orientation.
+  After printing, use the <a href="/decoder" style="color:#6cf">Decoder page</a> to play it back.
+</div>
+
+<!-- Shared libs (loaded from server; also work when opening file directly via CDN fallback) -->
+<script src="/shared/fft.js"></script>
+<script src="/shared/core.js"></script>
+<!-- QR code generator (CDN) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+<script>
+'use strict';
+
+// ── UI references ────────────────────────────────────────────────────────────
+const dropzone    = document.getElementById('dropzone');
+const fileInput   = document.getElementById('fileInput');
+const options     = document.getElementById('options');
+const modeBrowser = document.getElementById('modeBrowser');
+const modeServer  = document.getElementById('modeServer');
+const fmaxRange   = document.getElementById('fmax');
+const fmaxVal     = document.getElementById('fmaxVal');
+const fftSizeSel  = document.getElementById('fftSize');
+const hopSizeSel  = document.getElementById('hopSize');
+const pxPerColSel = document.getElementById('pxPerCol');
+const encodeBtn   = document.getElementById('encodeBtn');
+const statusEl    = document.getElementById('status');
+const progressWrap = document.getElementById('progressWrap');
+const progressEl  = document.getElementById('progress');
+const previewWrap = document.getElementById('previewWrap');
+const previewCanvas = document.getElementById('previewCanvas');
+const metaEl      = document.getElementById('meta');
+const downloadBtn = document.getElementById('downloadBtn');
+const resetBtn    = document.getElementById('resetBtn');
+const printHint   = document.getElementById('printHint');
+
+let selectedFile = null;
+let encodedBlob  = null;
+let encodeMode   = 'browser'; // 'browser' | 'server'
+
+// ── Drag-and-drop ────────────────────────────────────────────────────────────
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('drag-over'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag-over'));
+dropzone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropzone.classList.remove('drag-over');
+  const f = e.dataTransfer.files[0];
+  if (f) selectFile(f);
+});
+fileInput.addEventListener('change', () => { if (fileInput.files[0]) selectFile(fileInput.files[0]); });
+
+function selectFile(f) {
+  selectedFile = f;
+  options.classList.add('visible');
+  setStatus(`Selected: ${f.name} (${(f.size / 1024).toFixed(0)} KB)`);
+  previewWrap.classList.remove('visible');
+  printHint.classList.remove('visible');
+  encodedBlob = null;
+}
+
+// ── Mode toggle ───────────────────────────────────────────────────────────────
+modeBrowser.addEventListener('click', () => {
+  encodeMode = 'browser';
+  modeBrowser.classList.add('active');
+  modeServer.classList.remove('active');
+});
+modeServer.addEventListener('click', () => {
+  encodeMode = 'server';
+  modeServer.classList.add('active');
+  modeBrowser.classList.remove('active');
+});
+
+// ── Range label ───────────────────────────────────────────────────────────────
+fmaxRange.addEventListener('input', () => { fmaxVal.textContent = fmaxRange.value + ' Hz'; });
+
+// ── Encode button ─────────────────────────────────────────────────────────────
+encodeBtn.addEventListener('click', async () => {
+  if (!selectedFile) return;
+  encodeBtn.disabled = true;
+
+  try {
+    if (encodeMode === 'server') {
+      await encodeViaServer();
+    } else {
+      await encodeInBrowser();
+    }
+  } catch (err) {
+    setStatus('Error: ' + err.message);
+    console.error(err);
+  } finally {
+    encodeBtn.disabled = false;
+    setProgress(0);
+    progressWrap.classList.remove('visible');
+  }
+});
+
+// ── Browser-side encoding ─────────────────────────────────────────────────────
+async function encodeInBrowser() {
+  setStatus('Decoding audio…');
+  progressWrap.classList.add('visible');
+  setProgress(10);
+
+  const arrayBuf = await selectedFile.arrayBuffer();
+  const audioCtx = new AudioContext({ sampleRate: 44100 });
+  const decoded  = await audioCtx.decodeAudioData(arrayBuf);
+  await audioCtx.close();
+
+  // Mix to mono
+  const samples = mixToMono(decoded);
+  setProgress(30);
+
+  setStatus('Computing spectrogram…');
+  // Yield to UI so progress bar updates
+  await tick();
+
+  const opts = {
+    fftSize:  parseInt(fftSizeSel.value, 10),
+    hopSize:  parseInt(hopSizeSel.value, 10),
+    freqMin:  20,
+    freqMax:  parseInt(fmaxRange.value, 10),
+    pxPerCol: parseInt(pxPerColSel.value, 10),
+  };
+
+  const { spectrogram, metadata } = PaperSound.encodeAudio(samples, 44100, opts);
+  setProgress(60);
+
+  setStatus('Rendering image…');
+  await tick();
+
+  const { data, width, height, qrRect } = PaperSound.spectrogramToImageData(spectrogram, metadata);
+
+  // Draw onto an offscreen canvas
+  const offscreen = new OffscreenCanvas(width, height);
+  const ctx = offscreen.getContext('2d');
+  const imgData = new ImageData(data, width, height);
+  ctx.putImageData(imgData, 0, 0);
+
+  // Generate QR code into a tiny <div> then copy pixels
+  setStatus('Generating QR code…');
+  await tick();
+  await stampQR(ctx, metadata, qrRect);
+  setProgress(90);
+
+  // Transfer to visible canvas (scaled to fit)
+  const blob = await offscreen.convertToBlob({ type: 'image/png' });
+  showPreview(blob, width, height, metadata);
+  setProgress(100);
+  setStatus('Done!');
+}
+
+// ── Server-side encoding ──────────────────────────────────────────────────────
+async function encodeViaServer() {
+  setStatus('Uploading & encoding on server…');
+  progressWrap.classList.add('visible');
+  setProgress(20);
+
+  const form = new FormData();
+  form.append('file', selectedFile);
+
+  const params = new URLSearchParams({
+    fft:  fftSizeSel.value,
+    hop:  hopSizeSel.value,
+    fmin: 20,
+    fmax: fmaxRange.value,
+    ppc:  pxPerColSel.value,
+  });
+
+  const resp = await fetch(`/api/encode?${params}`, { method: 'POST', body: form });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: resp.statusText }));
+    throw new Error(err.error || resp.statusText);
+  }
+  setProgress(80);
+
+  const blob = await resp.blob();
+  // Extract width/height by loading the image
+  const bmp = await createImageBitmap(blob);
+  const { width, height } = bmp;
+  bmp.close();
+
+  showPreview(blob, width, height, null);
+  setProgress(100);
+  setStatus('Done!');
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function mixToMono(decoded) {
+  if (decoded.numberOfChannels === 1) return decoded.getChannelData(0);
+  const len = decoded.length;
+  const nCh = decoded.numberOfChannels;
+  const mono = new Float32Array(len);
+  for (let c = 0; c < nCh; c++) {
+    const ch = decoded.getChannelData(c);
+    for (let i = 0; i < len; i++) mono[i] += ch[i];
+  }
+  for (let i = 0; i < len; i++) mono[i] /= nCh;
+  return mono;
+}
+
+async function stampQR(ctx, metadata, qrRect) {
+  return new Promise((resolve, reject) => {
+    // Render QR into a hidden div, capture as image
+    const div = document.createElement('div');
+    div.style.cssText = 'position:fixed;left:-9999px;top:-9999px;';
+    document.body.appendChild(div);
+    try {
+      new QRCode(div, {
+        text:       JSON.stringify(metadata),
+        width:      qrRect.size,
+        height:     qrRect.size,
+        colorDark:  '#000000',
+        colorLight: '#ffffff',
+        correctLevel: QRCode.CorrectLevel.M,
+      });
+      const img = div.querySelector('img') || div.querySelector('canvas');
+      if (!img) { document.body.removeChild(div); resolve(); return; }
+      const draw = () => {
+        ctx.drawImage(img, qrRect.x, qrRect.y, qrRect.size, qrRect.size);
+        document.body.removeChild(div);
+        resolve();
+      };
+      if (img.tagName === 'CANVAS') { draw(); }
+      else { img.onload = draw; img.onerror = reject; }
+    } catch(e) { document.body.removeChild(div); reject(e); }
+  });
+}
+
+function showPreview(blob, width, height, metadata) {
+  encodedBlob = blob;
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  img.onload = () => {
+    // Scale preview to fit max 900px wide
+    const scale = Math.min(1, 900 / width);
+    previewCanvas.width  = Math.round(width  * scale);
+    previewCanvas.height = Math.round(height * scale);
+    previewCanvas.style.imageRendering = scale < 1 ? 'auto' : 'pixelated';
+    const ctx = previewCanvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, previewCanvas.width, previewCanvas.height);
+    URL.revokeObjectURL(url);
+
+    if (metadata) {
+      const dur = metadata.dur.toFixed(2);
+      metaEl.textContent = `${dur}s · ${metadata.cols} columns · ${width}×${height}px`;
+    } else {
+      metaEl.textContent = `${width}×${height}px`;
+    }
+    previewWrap.classList.add('visible');
+    printHint.classList.add('visible');
+    options.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+  img.src = url;
+}
+
+downloadBtn.addEventListener('click', () => {
+  if (!encodedBlob) return;
+  const a = document.createElement('a');
+  const baseName = selectedFile ? selectedFile.name.replace(/\.[^.]+$/, '') : 'papersound';
+  a.download = baseName + '-papersound.png';
+  a.href = URL.createObjectURL(encodedBlob);
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+});
+
+resetBtn.addEventListener('click', () => {
+  selectedFile = null;
+  encodedBlob  = null;
+  options.classList.remove('visible');
+  previewWrap.classList.remove('visible');
+  printHint.classList.remove('visible');
+  fileInput.value = '';
+  setStatus('');
+});
+
+function setStatus(msg) { statusEl.textContent = msg; }
+function setProgress(v) { progressEl.value = v; }
+function tick() { return new Promise(r => setTimeout(r, 0)); }
+</script>
+</body>
+</html>

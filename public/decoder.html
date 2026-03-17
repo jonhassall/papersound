@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PaperSound — Decoder</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, sans-serif;
+    background: #111;
+    color: #eee;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 1.5rem 1rem;
+    gap: 1.2rem;
+  }
+  h1 { font-size: 1.6rem; letter-spacing: 0.1em; color: #fff; }
+  h1 span { color: #fc6; }
+
+  /* Tab selector */
+  .tabs {
+    display: flex;
+    gap: 0.5rem;
+    background: #1a1a1a;
+    padding: 0.4rem;
+    border-radius: 10px;
+  }
+  .tab {
+    padding: 0.45rem 1.2rem;
+    border-radius: 7px;
+    cursor: pointer;
+    font-size: 0.9rem;
+    color: #888;
+    border: none;
+    background: none;
+    transition: all 0.15s;
+  }
+  .tab.active { background: #fc6; color: #000; font-weight: 700; }
+
+  /* Panels */
+  .panel { display: none; flex-direction: column; align-items: center; gap: 1rem; width: 100%; max-width: 720px; }
+  .panel.active { display: flex; }
+
+  /* Shared UI elements */
+  .btn {
+    padding: 0.5rem 1.2rem;
+    background: #fc6;
+    color: #000;
+    border-radius: 6px;
+    font-weight: 600;
+    cursor: pointer;
+    font-size: 0.9rem;
+    border: none;
+    transition: background 0.15s;
+  }
+  .btn:hover { background: #fa4; }
+  .btn:disabled { background: #444; color: #888; cursor: not-allowed; }
+  .btn.secondary { background: #333; color: #eee; }
+  .btn.secondary:hover { background: #444; }
+
+  .status {
+    font-size: 0.85rem;
+    color: #888;
+    text-align: center;
+    min-height: 1.2rem;
+  }
+  .status.error { color: #f66; }
+  .status.ok    { color: #6f6; }
+
+  progress { width: 100%; height: 6px; accent-color: #fc6; border-radius: 3px; }
+
+  /* ── PHOTO MODE ─────────────────────────────────────────────── */
+  #photoDropzone {
+    width: 100%;
+    border: 2px dashed #444;
+    border-radius: 12px;
+    padding: 2rem;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+  }
+  #photoDropzone.drag-over { border-color: #fc6; background: #2a1f00; }
+  #photoDropzone p { color: #888; margin-bottom: 0.8rem; }
+  #photoFileInput { display: none; }
+
+  #photoCanvas {
+    max-width: 100%;
+    border-radius: 6px;
+    border: 1px solid #333;
+    display: none;
+  }
+  #photoCanvas.visible { display: block; }
+
+  /* Waveform display */
+  #waveCanvas {
+    width: 100%;
+    height: 60px;
+    border-radius: 6px;
+    background: #1a1a1a;
+    display: none;
+  }
+  #waveCanvas.visible { display: block; }
+
+  /* Griffin-Lim iterations */
+  .opt-row { display: flex; align-items: center; gap: 0.8rem; }
+  .opt-row label { color: #777; font-size: 0.82rem; }
+  .opt-row select { background: #222; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 0.2rem 0.4rem; font-size: 0.82rem; }
+
+  /* Playback controls */
+  #playControls {
+    display: none;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.8rem;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  #playControls.visible { display: flex; }
+  #seekBar { flex: 1; min-width: 200px; accent-color: #fc6; }
+  .time-label { font-size: 0.8rem; color: #888; min-width: 35px; }
+
+  /* ── LIVE MODE ──────────────────────────────────────────────── */
+  #videoWrap {
+    width: 100%;
+    position: relative;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #000;
+    aspect-ratio: 16/9;
+  }
+  #cameraVideo {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  #overlayCanvas {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+  }
+
+  #liveStatus { font-size: 0.82rem; color: #aaa; text-align: center; }
+
+  #liveControls {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+    background: #1a1a1a;
+    border-radius: 10px;
+    padding: 1rem 1.2rem;
+  }
+  .ctrl-row { display: flex; align-items: center; gap: 0.8rem; }
+  .ctrl-row label { color: #aaa; font-size: 0.82rem; min-width: 90px; }
+  .ctrl-row input[type=range] { flex: 1; accent-color: #fc6; }
+  .ctrl-row .val { color: #fc6; font-size: 0.82rem; min-width: 40px; }
+
+  .scrim {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.7);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 100;
+    display: none;
+  }
+  .scrim.visible { display: flex; }
+  .scrim-box {
+    background: #1a1a1a;
+    border-radius: 14px;
+    padding: 2rem 2.5rem;
+    text-align: center;
+    max-width: 380px;
+    display: flex; flex-direction: column; gap: 1rem;
+  }
+  .scrim-box h2 { color: #fc6; }
+  .scrim-box p  { color: #999; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+
+<h1>Paper<span>Sound</span> <small style="font-size:0.5em;color:#555;">decoder</small></h1>
+
+<!-- Tab bar -->
+<div class="tabs">
+  <button class="tab active" id="tabPhoto">📷 Photo / Upload</button>
+  <button class="tab" id="tabLive">📡 Live Camera</button>
+</div>
+
+<!-- ── PHOTO MODE ──────────────────────────────────────────────────── -->
+<div class="panel active" id="panelPhoto">
+
+  <div id="photoDropzone">
+    <p>Drop a photo of a PaperSound strip here</p>
+    <label class="btn" for="photoFileInput">Choose image / photo</label>
+    <input type="file" id="photoFileInput" accept="image/*">
+    <p style="margin-top:0.6rem;font-size:0.78rem;color:#555">
+      For best results, photograph the strip straight-on with good lighting.
+      The QR code in the corner is used for automatic alignment.
+    </p>
+  </div>
+
+  <div class="opt-row">
+    <label for="glIter">Reconstruction quality</label>
+    <select id="glIter">
+      <option value="5">Fast (5 iterations)</option>
+      <option value="15" selected>Normal (15 iterations)</option>
+      <option value="30">Quality (30 iterations)</option>
+    </select>
+  </div>
+
+  <canvas id="photoCanvas"></canvas>
+  <canvas id="waveCanvas"></canvas>
+
+  <div class="status" id="photoStatus"></div>
+  <div><progress id="photoProgress" value="0" max="100" style="display:none"></progress></div>
+
+  <!-- Playback controls -->
+  <div id="playControls">
+    <button class="btn" id="playPauseBtn">▶ Play</button>
+    <span class="time-label" id="curTime">0:00</span>
+    <input type="range" id="seekBar" min="0" max="1000" value="0">
+    <span class="time-label" id="durTime">0:00</span>
+    <button class="btn secondary" id="photoResetBtn">↩ New image</button>
+  </div>
+
+</div>
+
+<!-- ── LIVE MODE ───────────────────────────────────────────────────── -->
+<div class="panel" id="panelLive">
+
+  <div id="videoWrap">
+    <video id="cameraVideo" autoplay muted playsinline></video>
+    <canvas id="overlayCanvas"></canvas>
+  </div>
+
+  <div id="liveStatus">Tap "Start camera" to begin scanning</div>
+
+  <div id="liveControls">
+    <div class="ctrl-row">
+      <label>Playback speed</label>
+      <input type="range" id="speedSlider" min="0.5" max="5" step="0.25" value="2">
+      <span class="val" id="speedVal">2 col/frame</span>
+    </div>
+    <div class="ctrl-row">
+      <label>Volume</label>
+      <input type="range" id="volumeSlider" min="0" max="100" value="70">
+      <span class="val" id="volumeVal">70%</span>
+    </div>
+  </div>
+
+  <div style="display:flex;gap:0.8rem;flex-wrap:wrap;justify-content:center">
+    <button class="btn" id="startCameraBtn">Start camera</button>
+    <button class="btn secondary" id="stopCameraBtn" style="display:none">Stop</button>
+  </div>
+
+  <div class="status" id="liveStatusBottom"></div>
+
+</div>
+
+<!-- Camera permission prompt overlay -->
+<div class="scrim" id="permScrim">
+  <div class="scrim-box">
+    <h2>Camera access needed</h2>
+    <p>PaperSound needs your camera to scan the printed strip in real-time.</p>
+    <button class="btn" id="grantBtn">Allow camera</button>
+    <button class="btn secondary" id="cancelBtn">Cancel</button>
+  </div>
+</div>
+
+<!-- Shared libs -->
+<script src="/shared/fft.js"></script>
+<script src="/shared/core.js"></script>
+<!-- jsQR for QR code reading -->
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+
+<script>
+'use strict';
+
+// ── Tab switching ─────────────────────────────────────────────────────────────
+document.getElementById('tabPhoto').addEventListener('click', () => switchTab('photo'));
+document.getElementById('tabLive').addEventListener('click',  () => switchTab('live'));
+function switchTab(name) {
+  ['photo','live'].forEach(n => {
+    document.getElementById('tab' + n[0].toUpperCase() + n.slice(1)).classList.toggle('active', n === name);
+    document.getElementById('panel' + n[0].toUpperCase() + n.slice(1)).classList.toggle('active', n === name);
+  });
+}
+
+// ══════════════════════════════════════════════════════════════════
+// PHOTO MODE
+// ══════════════════════════════════════════════════════════════════
+
+const photoDropzone  = document.getElementById('photoDropzone');
+const photoFileInput = document.getElementById('photoFileInput');
+const photoCanvas    = document.getElementById('photoCanvas');
+const waveCanvas     = document.getElementById('waveCanvas');
+const photoStatus    = document.getElementById('photoStatus');
+const photoProgress  = document.getElementById('photoProgress');
+const playControls   = document.getElementById('playControls');
+const playPauseBtn   = document.getElementById('playPauseBtn');
+const seekBar        = document.getElementById('seekBar');
+const curTimeEl      = document.getElementById('curTime');
+const durTimeEl      = document.getElementById('durTime');
+const photoResetBtn  = document.getElementById('photoResetBtn');
+const glIterSel      = document.getElementById('glIter');
+
+let audioCtxPhoto = null;
+let audioSource   = null;
+let audioBuffer   = null;
+let isPlaying     = false;
+let startOffset   = 0;
+let startTime     = 0;
+let seekTimer     = null;
+
+// Drop zone
+photoDropzone.addEventListener('dragover', e => { e.preventDefault(); photoDropzone.classList.add('drag-over'); });
+photoDropzone.addEventListener('dragleave', () => photoDropzone.classList.remove('drag-over'));
+photoDropzone.addEventListener('drop', e => {
+  e.preventDefault(); photoDropzone.classList.remove('drag-over');
+  const f = e.dataTransfer.files[0];
+  if (f && f.type.startsWith('image/')) processPhotoFile(f);
+  else setPhotoStatus('Please drop an image file', true);
+});
+photoFileInput.addEventListener('change', () => {
+  if (photoFileInput.files[0]) processPhotoFile(photoFileInput.files[0]);
+});
+
+async function processPhotoFile(file) {
+  stopPhotoPlayback();
+  playControls.classList.remove('visible');
+  waveCanvas.classList.remove('visible');
+  photoCanvas.classList.remove('visible');
+  setPhotoStatus('Loading image…');
+  showProgress(true, 5);
+
+  try {
+    const bmp = await createImageBitmap(await file.arrayBuffer().then(b => new Blob([b], {type: file.type})));
+    const w = bmp.width, h = bmp.height;
+
+    // Draw onto a temp canvas to get pixels
+    const tmpCanvas = new OffscreenCanvas(w, h);
+    const tmpCtx = tmpCanvas.getContext('2d');
+    tmpCtx.drawImage(bmp, 0, 0);
+    bmp.close();
+    const rawImgData = tmpCtx.getImageData(0, 0, w, h);
+
+    showProgress(true, 15);
+    setPhotoStatus('Reading QR code…');
+    await tick();
+
+    // 1. Read QR with jsQR
+    const qrResult = jsQR(rawImgData.data, w, h, { inversionAttempts: 'attemptBoth' });
+    if (!qrResult) {
+      throw new Error('No QR code found. Make sure the QR area is visible and in focus.');
+    }
+    let metadata;
+    try { metadata = JSON.parse(qrResult.data); }
+    catch { throw new Error('QR code found but could not parse metadata JSON.'); }
+
+    setPhotoStatus('Correcting perspective…');
+    showProgress(true, 30);
+    await tick();
+
+    // 2. Perspective correction using QR corner locations
+    const loc = qrResult.location;
+    // topLeft/topRight/bottomRight/bottomLeft are in the original (possibly skewed) image
+    const corrected = await perspectiveCorrect(rawImgData, w, h, loc, metadata);
+
+    // Show rectified preview in photoCanvas
+    photoCanvas.width  = Math.min(corrected.width,  900);
+    photoCanvas.height = Math.round(corrected.height * (photoCanvas.width / corrected.width));
+    photoCanvas.classList.add('visible');
+    const pctx = photoCanvas.getContext('2d');
+    const previewBmp = await createImageBitmap(
+      new ImageData(corrected.data, corrected.width, corrected.height));
+    pctx.drawImage(previewBmp, 0, 0, photoCanvas.width, photoCanvas.height);
+    previewBmp.close();
+
+    showProgress(true, 45);
+    setPhotoStatus('Decoding spectrogram…');
+    await tick();
+
+    // 3. Decode spectrogram from rectified image
+    const spectrogram = PaperSound.imageDataToSpectrogram(
+      corrected.data, corrected.width, corrected.height, metadata);
+
+    showProgress(true, 55);
+    setPhotoStatus('Reconstructing audio (Griffin-Lim)…');
+    await tick();
+
+    // 4. Griffin-Lim reconstruction (runs in main thread; could be heavy)
+    const iterations = parseInt(glIterSel.value, 10);
+    const pcmSamples = PaperSound.spectrogramToAudio(spectrogram, metadata, iterations);
+
+    showProgress(true, 90);
+    setPhotoStatus('Building audio buffer…');
+    await tick();
+
+    // 5. Create AudioBuffer
+    if (!audioCtxPhoto) audioCtxPhoto = new AudioContext({ sampleRate: metadata.sr || 44100 });
+    audioBuffer = audioCtxPhoto.createBuffer(1, pcmSamples.length, metadata.sr || 44100);
+    audioBuffer.getChannelData(0).set(pcmSamples);
+
+    showProgress(true, 100);
+    drawWaveform(pcmSamples);
+    waveCanvas.classList.add('visible');
+
+    const dur = audioBuffer.duration;
+    durTimeEl.textContent = formatTime(dur);
+    seekBar.value = 0;
+
+    playControls.classList.add('visible');
+    setPhotoStatus(`Ready — ${dur.toFixed(2)}s decoded from ${metadata.cols} columns`, false, true);
+    showProgress(false);
+
+  } catch (err) {
+    setPhotoStatus('Error: ' + err.message, true);
+    showProgress(false);
+    console.error(err);
+  }
+}
+
+// ── Perspective correction ────────────────────────────────────────────────────
+async function perspectiveCorrect(imgData, srcW, srcH, qrLoc, metadata) {
+  // Known destination layout matches what spectrogramToImageData produces
+  const { BORDER, QR_WIDTH, STRIP_HEIGHT, RULER_HEIGHT } = PaperSound.LAYOUT;
+  const pxPerCol  = metadata.ppc || 1;
+  const totalCols = metadata.cols;
+  const destW = BORDER + QR_WIDTH + 1 + totalCols * pxPerCol + BORDER;
+  const destH = BORDER + RULER_HEIGHT + STRIP_HEIGHT + BORDER;  // 2+8+256+2 = 268
+
+  // QR code is 128×128 px placed at (BORDER, BORDER) in the strip image.
+  // QR_WIDTH includes a 2-px right margin column, so the actual QR bitmap is QR_WIDTH-BORDER wide.
+  const QR_SIZE = QR_WIDTH - BORDER;  // 128
+  const qx0 = BORDER, qy0 = BORDER;
+  const qx1 = BORDER + QR_SIZE, qy1 = BORDER + QR_SIZE;  // (130, 130)
+
+  // Source QR corners from jsQR (may be rotated/skewed)
+  const src = [
+    [qrLoc.topLeftCorner.x,     qrLoc.topLeftCorner.y],
+    [qrLoc.topRightCorner.x,    qrLoc.topRightCorner.y],
+    [qrLoc.bottomRightCorner.x, qrLoc.bottomRightCorner.y],
+    [qrLoc.bottomLeftCorner.x,  qrLoc.bottomLeftCorner.y],
+  ];
+  const dst = [
+    [qx0, qy0], [qx1, qy0], [qx1, qy1], [qx0, qy1],
+  ];
+
+  // Compute homography H (maps dest → src so we can sample the source)
+  const H = computeHomography(dst, src);
+
+  // Sample
+  const outData = new Uint8ClampedArray(destW * destH * 4);
+  const srcD = imgData.data;
+
+  for (let dy = 0; dy < destH; dy++) {
+    for (let dx = 0; dx < destW; dx++) {
+      // Apply H
+      const hw = H[6]*dx + H[7]*dy + H[8];
+      const sx = (H[0]*dx + H[1]*dy + H[2]) / hw;
+      const sy = (H[3]*dx + H[4]*dy + H[5]) / hw;
+
+      // Bilinear sample
+      const x0 = Math.floor(sx), y0 = Math.floor(sy);
+      const x1 = x0 + 1,        y1 = y0 + 1;
+      const tx = sx - x0, ty = sy - y0;
+
+      const outIdx = (dy * destW + dx) * 4;
+      for (let c = 0; c < 3; c++) {
+        const a = sampleSrc(srcD, srcW, srcH, x0, y0, c);
+        const b = sampleSrc(srcD, srcW, srcH, x1, y0, c);
+        const cc = sampleSrc(srcD, srcW, srcH, x0, y1, c);
+        const d = sampleSrc(srcD, srcW, srcH, x1, y1, c);
+        outData[outIdx + c] = Math.round(
+          a*(1-tx)*(1-ty) + b*tx*(1-ty) + cc*(1-tx)*ty + d*tx*ty);
+      }
+      outData[outIdx + 3] = 255;
+    }
+  }
+  return { data: outData, width: destW, height: destH };
+}
+
+function sampleSrc(data, w, h, x, y, c) {
+  x = Math.max(0, Math.min(w-1, x));
+  y = Math.max(0, Math.min(h-1, y));
+  return data[(y * w + x) * 4 + c];
+}
+
+/** Compute 3×3 homography from 4 point correspondences using DLT. */
+function computeHomography(srcPts, dstPts) {
+  // Build 8×9 matrix A for DLT
+  const A = [];
+  for (let i = 0; i < 4; i++) {
+    const [sx, sy] = srcPts[i];
+    const [dx, dy] = dstPts[i];
+    A.push([-sx, -sy, -1, 0, 0, 0, dx*sx, dx*sy, dx]);
+    A.push([0, 0, 0, -sx, -sy, -1, dy*sx, dy*sy, dy]);
+  }
+  // SVD via power-iteration / null-space approximation (simplified for 4 pts → exact solution)
+  // Use Gaussian elimination on the 8×9 system to find h in Ah=0
+  return gaussElim(A);
+}
+
+function gaussElim(A) {
+  const n = 8, m = 9;
+  // Forward elimination
+  for (let col = 0; col < n; col++) {
+    // Pivot
+    let maxRow = col;
+    for (let r = col+1; r < n; r++) if (Math.abs(A[r][col]) > Math.abs(A[maxRow][col])) maxRow = r;
+    [A[col], A[maxRow]] = [A[maxRow], A[col]];
+    for (let r = col+1; r < n; r++) {
+      const f = A[r][col] / A[col][col];
+      for (let c = col; c < m; c++) A[r][c] -= f * A[col][c];
+    }
+  }
+  // Back substitution (H[8] = 1)
+  const h = new Array(m).fill(0);
+  h[8] = 1;
+  for (let r = n-1; r >= 0; r--) {
+    let sum = A[r][m-1] * h[m-1];
+    for (let c = r+1; c < n; c++) sum += A[r][c] * h[c];
+    h[r] = (A[r][8]*h[8] - sum - A[r][r+1 < n ? r+1 : r] * (r+1 < n ? h[r+1] : 0)) / A[r][r];
+  }
+  // Actually redo properly:
+  const hh = new Float64Array(9);
+  hh[8] = 1;
+  for (let r = n-1; r >= 0; r--) {
+    let s = A[r][8] * hh[8];
+    for (let c = r+1; c < 8; c++) s += A[r][c] * hh[c];
+    hh[r] = -s / A[r][r];
+  }
+  return hh;
+}
+
+// ── Playback ──────────────────────────────────────────────────────────────────
+playPauseBtn.addEventListener('click', togglePlay);
+seekBar.addEventListener('input', onSeek);
+photoResetBtn.addEventListener('click', resetPhoto);
+
+function togglePlay() {
+  if (isPlaying) { stopPhotoPlayback(); }
+  else           { startPhotoPlayback(); }
+}
+
+function startPhotoPlayback() {
+  if (!audioBuffer || !audioCtxPhoto) return;
+  if (audioCtxPhoto.state === 'suspended') audioCtxPhoto.resume();
+  stopPhotoPlayback(false);
+  audioSource = audioCtxPhoto.createBufferSource();
+  audioSource.buffer = audioBuffer;
+  audioSource.connect(audioCtxPhoto.destination);
+  audioSource.onended = () => { if (isPlaying) stopPhotoPlayback(); };
+
+  startTime   = audioCtxPhoto.currentTime;
+  startOffset = (seekBar.value / 1000) * audioBuffer.duration;
+  audioSource.start(0, startOffset);
+  isPlaying = true;
+  playPauseBtn.textContent = '⏸ Pause';
+  updateSeekBar();
+}
+
+function stopPhotoPlayback(reset = true) {
+  if (audioSource) { try { audioSource.stop(); } catch {} audioSource = null; }
+  if (reset) {
+    isPlaying = false;
+    playPauseBtn.textContent = '▶ Play';
+  }
+  clearTimeout(seekTimer);
+}
+
+function updateSeekBar() {
+  if (!isPlaying || !audioBuffer) return;
+  const elapsed = audioCtxPhoto.currentTime - startTime + startOffset;
+  const frac = Math.min(elapsed / audioBuffer.duration, 1);
+  seekBar.value = frac * 1000;
+  curTimeEl.textContent = formatTime(elapsed);
+  if (frac < 1) seekTimer = setTimeout(updateSeekBar, 100);
+  else stopPhotoPlayback();
+}
+
+function onSeek() {
+  const wasPlaying = isPlaying;
+  stopPhotoPlayback(true);
+  if (wasPlaying) startPhotoPlayback();
+  else {
+    if (audioBuffer) curTimeEl.textContent = formatTime((seekBar.value/1000)*audioBuffer.duration);
+  }
+}
+
+function resetPhoto() {
+  stopPhotoPlayback();
+  audioBuffer = null;
+  photoCanvas.classList.remove('visible');
+  waveCanvas.classList.remove('visible');
+  playControls.classList.remove('visible');
+  photoFileInput.value = '';
+  setPhotoStatus('');
+}
+
+function drawWaveform(samples) {
+  const c = waveCanvas;
+  c.width  = c.offsetWidth  || 600;
+  c.height = 60;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#1a1a1a';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.strokeStyle = '#fc6';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  const step = Math.max(1, Math.floor(samples.length / c.width));
+  for (let x = 0; x < c.width; x++) {
+    const i = Math.floor(x * samples.length / c.width);
+    let max = 0;
+    for (let k = 0; k < step && i+k < samples.length; k++) {
+      if (Math.abs(samples[i+k]) > Math.abs(max)) max = samples[i+k];
+    }
+    const y = (0.5 - max * 0.45) * c.height;
+    x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function setPhotoStatus(msg, isError, isOk) {
+  photoStatus.textContent = msg;
+  photoStatus.className = 'status' + (isError ? ' error' : isOk ? ' ok' : '');
+}
+function showProgress(visible, val) {
+  photoProgress.style.display = visible ? 'block' : 'none';
+  if (val !== undefined) photoProgress.value = val;
+}
+function formatTime(s) {
+  const m = Math.floor(s / 60);
+  return m + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+}
+function tick() { return new Promise(r => setTimeout(r, 0)); }
+
+
+// ══════════════════════════════════════════════════════════════════
+// LIVE MODE
+// ══════════════════════════════════════════════════════════════════
+
+const cameraVideo   = document.getElementById('cameraVideo');
+const overlayCanvas = document.getElementById('overlayCanvas');
+const liveStatus    = document.getElementById('liveStatus');
+const liveStatusBot = document.getElementById('liveStatusBottom');
+const startCameraBtn = document.getElementById('startCameraBtn');
+const stopCameraBtn  = document.getElementById('stopCameraBtn');
+const speedSlider   = document.getElementById('speedSlider');
+const speedVal      = document.getElementById('speedVal');
+const volumeSlider  = document.getElementById('volumeSlider');
+const volumeVal     = document.getElementById('volumeVal');
+const permScrim     = document.getElementById('permScrim');
+const grantBtn      = document.getElementById('grantBtn');
+const cancelBtn     = document.getElementById('cancelBtn');
+
+let cameraStream  = null;
+let animFrameId   = null;
+let audioCtxLive  = null;
+let synthNode      = null;
+let gainNode       = null;
+let liveSpectrogram = null;
+let liveMeta        = null;
+let liveColIndex    = 0;
+let lastQRTime      = 0;
+let qrDebounceMs    = 150; // only re-run jsQR every N ms
+
+speedSlider.addEventListener('input', () => { speedVal.textContent = speedSlider.value + ' col/f'; });
+volumeSlider.addEventListener('input', () => {
+  volumeVal.textContent = volumeSlider.value + '%';
+  if (gainNode) gainNode.gain.value = volumeSlider.value / 100;
+});
+
+startCameraBtn.addEventListener('click', () => { permScrim.classList.add('visible'); });
+grantBtn.addEventListener('click', () => { permScrim.classList.remove('visible'); startCamera(); });
+cancelBtn.addEventListener('click', () => { permScrim.classList.remove('visible'); });
+stopCameraBtn.addEventListener('click', stopCamera);
+
+async function startCamera() {
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false,
+    });
+    cameraVideo.srcObject = cameraStream;
+    await new Promise(r => cameraVideo.onloadedmetadata = r);
+    cameraVideo.play();
+
+    overlayCanvas.width  = cameraVideo.videoWidth;
+    overlayCanvas.height = cameraVideo.videoHeight;
+
+    // Setup AudioWorklet synth
+    audioCtxLive = new AudioContext({ sampleRate: 44100, latencyHint: 'interactive' });
+    await audioCtxLive.audioWorklet.addModule('/worklet/synth-processor.js');
+    synthNode = new AudioWorkletNode(audioCtxLive, 'papersound-synth');
+    gainNode  = audioCtxLive.createGain();
+    gainNode.gain.value = volumeSlider.value / 100;
+    synthNode.connect(gainNode).connect(audioCtxLive.destination);
+
+    startCameraBtn.style.display = 'none';
+    stopCameraBtn.style.display  = 'inline-block';
+    liveStatus.textContent = 'Scanning… point camera at a PaperSound strip';
+
+    animFrameId = requestAnimationFrame(liveFrame);
+  } catch (err) {
+    liveStatus.textContent = 'Camera error: ' + err.message;
+    console.error(err);
+  }
+}
+
+function stopCamera() {
+  if (animFrameId) { cancelAnimationFrame(animFrameId); animFrameId = null; }
+  if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); cameraStream = null; }
+  if (synthNode) { synthNode.disconnect(); synthNode = null; }
+  if (audioCtxLive) { audioCtxLive.close(); audioCtxLive = null; }
+  cameraVideo.srcObject = null;
+  startCameraBtn.style.display = 'inline-block';
+  stopCameraBtn.style.display  = 'none';
+  liveStatus.textContent = 'Camera stopped';
+  liveColIndex = 0;
+  liveSpectrogram = null;
+  liveMeta = null;
+  clearOverlay();
+}
+
+// Temp canvas for frame capture
+const frameCanvas = new OffscreenCanvas(1, 1);
+
+async function liveFrame(ts) {
+  if (!cameraStream) return;
+
+  const vw = cameraVideo.videoWidth, vh = cameraVideo.videoHeight;
+  if (!vw || !vh) { animFrameId = requestAnimationFrame(liveFrame); return; }
+
+  frameCanvas.width  = vw;
+  frameCanvas.height = vh;
+  const fctx = frameCanvas.getContext('2d');
+  fctx.drawImage(cameraVideo, 0, 0);
+
+  // Run jsQR periodically (it's expensive)
+  const now = performance.now();
+  if (now - lastQRTime > qrDebounceMs) {
+    lastQRTime = now;
+    const pixels = fctx.getImageData(0, 0, vw, vh);
+    const qr = jsQR(pixels.data, vw, vh, { inversionAttempts: 'dontInvert' });
+    if (qr) {
+      try {
+        const meta = JSON.parse(qr.data);
+        if (meta.v === 1 && meta.cols) {
+          // New QR detected / load spectrogram from QR pixels if changed
+          if (!liveMeta || liveMeta.cols !== meta.cols || liveMeta.dur !== meta.dur) {
+            liveMeta = meta;
+            // Reset; spectrogram will be decoded from the rectified image
+            liveColIndex = 0;
+            await loadLiveSpectrogram(pixels, vw, vh, qr.location, meta);
+          }
+          drawOverlay(qr.location, liveColIndex);
+        }
+      } catch {}
+    }
+  }
+
+  // If we have a spectrogram, advance and synthesize
+  if (liveSpectrogram && liveMeta) {
+    const speed = parseFloat(speedSlider.value);
+    liveColIndex = Math.min(Math.floor(liveColIndex + speed), liveSpectrogram.length - 1);
+
+    const { freqs, gains } = PaperSound.synthesizeFrame(liveSpectrogram, liveColIndex, liveMeta, 48);
+    if (synthNode && freqs.length > 0) {
+      synthNode.port.postMessage({ freqs, gains });
+    }
+
+    const pos = liveMeta.dur ? ((liveColIndex / liveMeta.cols) * liveMeta.dur).toFixed(2) : '?';
+    liveStatusBot.textContent = `Column ${liveColIndex}/${liveMeta.cols}  (${pos}s)`;
+
+    if (liveColIndex >= liveSpectrogram.length - 1) {
+      liveColIndex = 0; // loop
+    }
+  }
+
+  animFrameId = requestAnimationFrame(liveFrame);
+}
+
+async function loadLiveSpectrogram(imgData, vw, vh, qrLoc, meta) {
+  try {
+    const corrected = await perspectiveCorrect(
+      { data: imgData.data }, vw, vh, qrLoc, meta);
+    liveSpectrogram = PaperSound.imageDataToSpectrogram(
+      corrected.data, corrected.width, corrected.height, meta);
+    liveStatus.textContent = `Strip loaded (${meta.cols} columns, ${meta.dur.toFixed(1)}s)`;
+  } catch (e) {
+    console.warn('Live spectrogram load failed:', e.message);
+  }
+}
+
+const octx = overlayCanvas.getContext('2d');
+function drawOverlay(loc, colIndex) {
+  octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+  // Draw QR detection box
+  octx.strokeStyle = '#fc6';
+  octx.lineWidth = 3;
+  octx.beginPath();
+  const c = [loc.topLeftCorner, loc.topRightCorner, loc.bottomRightCorner, loc.bottomLeftCorner];
+  octx.moveTo(c[0].x, c[0].y);
+  c.forEach(p => octx.lineTo(p.x, p.y));
+  octx.closePath();
+  octx.stroke();
+}
+function clearOverlay() {
+  if (octx) octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+}
+</script>
+</body>
+</html>
